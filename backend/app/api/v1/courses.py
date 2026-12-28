@@ -1,7 +1,6 @@
 import asyncio
-from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +9,7 @@ from app.db.session import get_db
 from app.models import Conversation, Course, Document, Message, User
 from app.schemas.course import CourseCreate, CourseOut, CourseUpdate
 from app.services.rag.vectorstore import get_vector_store
+from app.utils.files import remove_file_quietly
 
 router = APIRouter(prefix="/courses", tags=["课程管理"])
 
@@ -81,10 +81,7 @@ async def delete_course(
         store = get_vector_store()
         for document in documents:
             await asyncio.to_thread(store.delete_by_doc, document.id)
-            try:
-                Path(document.file_path).unlink(missing_ok=True)
-            except OSError:
-                pass
+            remove_file_quietly(document.file_path)
 
     conversation_ids = select(Conversation.id).where(Conversation.course_id == course_id)
     await db.execute(delete(Message).where(Message.conversation_id.in_(conversation_ids)))

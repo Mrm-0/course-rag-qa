@@ -30,3 +30,18 @@ npm run dev
 ```
 
 前端开发端口 `5173`，`/api` 请求由 Vite 代理至 `http://localhost:8000`。
+
+## 离线脚本
+
+在 `backend` 目录下执行（建议先停止后端服务，避免与 SQLite / Chroma 并发写入）：
+
+```bash
+# 批量导入课程资料：<资料根目录>/<课程名>/<资料文件>
+python scripts/import_courses.py D:/course_materials --username admin --password secret123
+python scripts/import_courses.py D:/course_materials --recursive --force   # 递归扫描并覆盖同名文档
+
+# 重建向量索引（不传参数表示全部文档）
+python scripts/rebuild_index.py
+python scripts/rebuild_index.py --course-id 1
+python scripts/rebuild_index.py --failed-only
+```

@@ -1,5 +1,4 @@
 import asyncio
-import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -12,12 +11,15 @@ from app.db.session import get_db
 from app.models import Document, User
 from app.schemas.document import DocumentOut
 from app.services.document_service import ingest_document
-from app.services.rag.loader import SUPPORTED_EXTENSIONS
 from app.services.rag.vectorstore import get_vector_store
+from app.utils.files import (
+    FileValidationError,
+    remove_file_quietly,
+    save_upload_file,
+    validate_upload,
+)
 
 router = APIRouter(prefix="/documents", tags=["文档管理"])
-
-MAX_UPLOAD_SIZE = 50 * 1024 * 1024
 
 
 async def _get_owned_document(document_id: int, current_user: User, db: AsyncSession) -> Document:
@@ -35,27 +37,15 @@ async def upload_document(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Document:
-    original_name = Path(file.filename or "").name
-    ext = Path(original_name).suffix.lower()
-    if not original_name or ext not in SUPPORTED_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"仅支持 {', '.join(sorted(SUPPORTED_EXTENSIONS))} 格式的文件",
-        )
+    content = await file.read()
+    try:
+        original_name, ext = validate_upload(file.filename, content)
+    except FileValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
     await get_owned_course(course_id, db, current_user)
 
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件内容为空")
-    if len(content) > MAX_UPLOAD_SIZE:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="文件大小超过 50MB 限制")
-
-    upload_dir = settings.UPLOAD_DIR
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    stored_name = f"{uuid.uuid4().hex}{ext}"
-    file_path = upload_dir / stored_name
-    file_path.write_bytes(content)
+    stored_name, file_path = save_upload_file(settings.UPLOAD_DIR, ext, content)
 
     document = Document(
         course_id=course_id,
@@ -108,10 +98,7 @@ async def delete_document(
     document = await _get_owned_document(document_id, current_user, db)
     store = get_vector_store()
     await asyncio.to_thread(store.delete_by_doc, document.id)
-    try:
-        Path(document.file_path).unlink(missing_ok=True)
-    except OSError:
-        pass
+    remove_file_quietly(document.file_path)
     await db.delete(document)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
