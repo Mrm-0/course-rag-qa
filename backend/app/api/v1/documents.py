@@ -9,7 +9,8 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models import Course, Document
 from app.schemas.document import DocumentOut
-from app.services.rag.loader import SUPPORTED_EXTENSIONS, load_document
+from app.services.document_service import ingest_document
+from app.services.rag.loader import SUPPORTED_EXTENSIONS
 
 router = APIRouter(prefix="/documents", tags=["文档管理"])
 
@@ -53,19 +54,23 @@ async def upload_document(
         file_path=str(file_path),
         file_type=ext.lstrip("."),
         file_size=len(content),
-        status="pending",
+        status="processing",
     )
+    db.add(document)
+    await db.commit()
+    await db.refresh(document)
 
     try:
-        docs = await asyncio.to_thread(load_document, file_path, original_name)
-        if not docs:
-            document.status = "failed"
-            document.error_message = "未提取到文本内容（可能是扫描件或空文档）"
+        chunk_count = await asyncio.to_thread(
+            ingest_document, file_path, original_name, document.id, course_id
+        )
+        document.status = "ready"
+        document.chunk_count = chunk_count
+        document.error_message = None
     except Exception as exc:
         document.status = "failed"
-        document.error_message = f"文档解析失败：{exc}"
+        document.error_message = f"文档入库失败：{exc}"
 
-    db.add(document)
     await db.commit()
     await db.refresh(document)
     return document

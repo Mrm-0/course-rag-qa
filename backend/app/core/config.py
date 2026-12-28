@@ -23,10 +23,12 @@ class Settings(BaseSettings):
     LLM_MODEL: str = "deepseek-chat"
 
     # Embedding
-    EMBEDDING_PROVIDER: str = "local"
-    EMBEDDING_MODEL: str = "BAAI/bge-small-zh-v1.5"
+    EMBEDDING_PROVIDER: str = "api"
+    EMBEDDING_MODEL: str = "BAAI/bge-m3"
     EMBEDDING_API_KEY: str = ""
-    EMBEDDING_BASE_URL: str = ""
+    EMBEDDING_BASE_URL: str = "https://api.siliconflow.cn/v1"
+    # HuggingFace 模型下载源（默认镜像；海外环境可改为 https://huggingface.co）
+    HF_ENDPOINT: str = "https://hf-mirror.com"
 
     # 存储路径
     CHROMA_DIR: Path = BACKEND_DIR / "data" / "chroma"

@@ -1,0 +1,90 @@
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import chromadb
+from chromadb.config import Settings as ChromaSettings
+from langchain_core.documents import Document
+
+from app.core.config import settings
+from app.services.rag.embeddings import get_embeddings
+
+COLLECTION_NAME = "course_chunks"
+
+
+class ChromaVectorStore:
+    """Chroma 持久化向量库封装：新增 / 相似度检索 / 按文档删除。"""
+
+    def __init__(self, persist_dir: Path | None = None, collection_name: str = COLLECTION_NAME) -> None:
+        self.persist_dir = Path(persist_dir or settings.CHROMA_DIR)
+        self.persist_dir.mkdir(parents=True, exist_ok=True)
+        self._client = chromadb.PersistentClient(
+            path=str(self.persist_dir),
+            settings=ChromaSettings(anonymized_telemetry=False),
+        )
+        self._collection = self._client.get_or_create_collection(
+            name=collection_name,
+            metadata={"hnsw:space": "cosine"},
+        )
+
+    def add_documents(self, document_id: int, course_id: int, chunks: list[Document]) -> int:
+        if not chunks:
+            return 0
+        texts = [chunk.page_content for chunk in chunks]
+        embeddings = get_embeddings().embed_documents(texts)
+        ids: list[str] = []
+        metadatas: list[dict[str, Any]] = []
+        for index, chunk in enumerate(chunks):
+            ids.append(f"doc-{document_id}-chunk-{index}")
+            metadata = {
+                key: value
+                for key, value in chunk.metadata.items()
+                if isinstance(value, (str, int, float, bool))
+            }
+            metadata["document_id"] = document_id
+            metadata["course_id"] = course_id
+            metadata.setdefault("chunk_index", index)
+            metadatas.append(metadata)
+        self._collection.upsert(
+            ids=ids,
+            embeddings=embeddings,
+            documents=texts,
+            metadatas=metadatas,
+        )
+        return len(chunks)
+
+    def search(self, query: str, course_id: int, top_k: int | None = None) -> list[dict[str, Any]]:
+        k = top_k or settings.TOP_K
+        if self.count() == 0:
+            return []
+        query_embedding = get_embeddings().embed_query(query)
+        result = self._collection.query(
+            query_embeddings=[query_embedding],
+            n_results=k,
+            where={"course_id": course_id},
+            include=["documents", "metadatas", "distances"],
+        )
+        documents = (result.get("documents") or [[]])[0]
+        metadatas = (result.get("metadatas") or [[]])[0]
+        distances = (result.get("distances") or [[]])[0]
+        hits: list[dict[str, Any]] = []
+        for content, metadata, distance in zip(documents, metadatas, distances):
+            hits.append(
+                {
+                    "content": content,
+                    "metadata": metadata or {},
+                    "score": round(1.0 - float(distance), 4),
+                }
+            )
+        return hits
+
+    def delete_by_doc(self, document_id: int) -> None:
+        self._collection.delete(where={"document_id": document_id})
+
+    def count(self) -> int:
+        return self._collection.count()
+
+
+@lru_cache
+def get_vector_store() -> ChromaVectorStore:
+    return ChromaVectorStore()
