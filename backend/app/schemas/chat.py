@@ -8,6 +8,7 @@ class ChatRequest(BaseModel):
 
 
 class SourceOut(BaseModel):
+    index: int | None = None
     document_id: int | None = None
     filename: str | None = None
     page: int | None = None

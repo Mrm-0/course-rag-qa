@@ -19,8 +19,9 @@ class Settings(BaseSettings):
 
     # LLM（OpenAI 兼容协议）
     LLM_API_KEY: str = ""
-    LLM_BASE_URL: str = "https://api.deepseek.com/v1"
+    LLM_BASE_URL: str = "https://api.deepseek.com"
     LLM_MODEL: str = "deepseek-chat"
+    LLM_TEMPERATURE: float = 0.3
 
     # Embedding
     EMBEDDING_PROVIDER: str = "api"
@@ -39,6 +40,11 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 500
     CHUNK_OVERLAP: int = 50
     TOP_K: int = 5
+    # MMR 检索参数：候选数量与相关性权重（越大越偏相关，越小越偏多样）
+    MMR_FETCH_K: int = 20
+    MMR_LAMBDA: float = 0.6
+    # 多轮对话带入的历史消息条数上限
+    HISTORY_WINDOW: int = 10
 
     # 跨域来源（前端开发地址）
     CORS_ORIGINS: list[str] = [

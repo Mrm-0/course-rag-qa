@@ -53,30 +53,47 @@ class ChromaVectorStore:
         )
         return len(chunks)
 
-    def search(self, query: str, course_id: int, top_k: int | None = None) -> list[dict[str, Any]]:
-        k = top_k or settings.TOP_K
-        if self.count() == 0:
+    def query_candidates(
+        self,
+        query_embedding: list[float],
+        course_id: int,
+        top_k: int,
+    ) -> list[dict[str, Any]]:
+        """按向量相似度取候选片段（含向量），供 MMR 等上层检索算法使用。"""
+        if top_k <= 0 or self.count() == 0:
             return []
-        query_embedding = get_embeddings().embed_query(query)
         result = self._collection.query(
             query_embeddings=[query_embedding],
-            n_results=k,
+            n_results=top_k,
             where={"course_id": course_id},
-            include=["documents", "metadatas", "distances"],
+            include=["documents", "metadatas", "distances", "embeddings"],
         )
         documents = (result.get("documents") or [[]])[0]
         metadatas = (result.get("metadatas") or [[]])[0]
         distances = (result.get("distances") or [[]])[0]
+        raw_embeddings = result.get("embeddings")
+        embeddings = raw_embeddings[0] if raw_embeddings is not None and len(raw_embeddings) else []
         hits: list[dict[str, Any]] = []
-        for content, metadata, distance in zip(documents, metadatas, distances):
+        for index, (content, metadata, distance) in enumerate(zip(documents, metadatas, distances)):
+            embedding = embeddings[index] if index < len(embeddings) else []
             hits.append(
                 {
                     "content": content,
                     "metadata": metadata or {},
                     "score": round(1.0 - float(distance), 4),
+                    "embedding": [float(value) for value in embedding],
                 }
             )
         return hits
+
+    def search(self, query: str, course_id: int, top_k: int | None = None) -> list[dict[str, Any]]:
+        k = top_k or settings.TOP_K
+        query_embedding = get_embeddings().embed_query(query)
+        hits = self.query_candidates(query_embedding, course_id, k)
+        return [
+            {"content": hit["content"], "metadata": hit["metadata"], "score": hit["score"]}
+            for hit in hits
+        ]
 
     def delete_by_doc(self, document_id: int) -> None:
         self._collection.delete(where={"document_id": document_id})
