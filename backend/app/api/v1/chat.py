@@ -8,9 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
+from app.api.deps import get_current_user, get_owned_course
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal, get_db
-from app.models import Conversation, Course, Message
+from app.models import Conversation, Message, User
 from app.schemas.chat import ChatRequest
 from app.services.rag.chain import stream_answer
 from app.services.rag.prompt import format_sources
@@ -41,18 +42,26 @@ async def _save_assistant_message(conversation_id: int, content: str, sources: l
 
 
 @router.post("/stream")
-async def chat_stream(payload: ChatRequest, db: AsyncSession = Depends(get_db)) -> EventSourceResponse:
-    course = await db.get(Course, payload.course_id)
-    if course is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="课程不存在")
+async def chat_stream(
+    payload: ChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> EventSourceResponse:
+    await get_owned_course(payload.course_id, db, current_user)
 
     conversation: Conversation | None = None
     if payload.conversation_id is not None:
         conversation = await db.get(Conversation, payload.conversation_id)
         if conversation is None or conversation.course_id != payload.course_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="会话不存在")
+        if conversation.user_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权访问该会话")
     else:
-        conversation = Conversation(course_id=payload.course_id, title=payload.question[:30])
+        conversation = Conversation(
+            course_id=payload.course_id,
+            user_id=current_user.id,
+            title=payload.question[:30],
+        )
         db.add(conversation)
         await db.flush()
 

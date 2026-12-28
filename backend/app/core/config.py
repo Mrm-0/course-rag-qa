@@ -17,6 +17,11 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "专业课程学习知识库问答系统"
 
+    # 鉴权 / JWT
+    SECRET_KEY: str = "dev-insecure-secret-change-me"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
+
     # LLM（OpenAI 兼容协议）
     LLM_API_KEY: str = ""
     LLM_BASE_URL: str = "https://api.deepseek.com"
@@ -36,6 +41,10 @@ class Settings(BaseSettings):
     UPLOAD_DIR: Path = BACKEND_DIR / "data" / "uploads"
     DATABASE_URL: str = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'data' / 'app.db').as_posix()}"
 
+    # 日志
+    LOG_LEVEL: str = "INFO"
+    LOG_DIR: Path = BACKEND_DIR / "logs"
+
     # 检索与切分参数
     CHUNK_SIZE: int = 500
     CHUNK_OVERLAP: int = 50
@@ -52,7 +61,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
     ]
 
-    @field_validator("CHROMA_DIR", "UPLOAD_DIR", mode="after")
+    @field_validator("CHROMA_DIR", "UPLOAD_DIR", "LOG_DIR", mode="after")
     @classmethod
     def _resolve_relative_dir(cls, value: Path) -> Path:
         if value.is_absolute():
