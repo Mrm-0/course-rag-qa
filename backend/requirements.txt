@@ -16,6 +16,11 @@ langchain-openai>=0.2.0
 openai>=1.40.0
 chromadb>=0.5.0
 
+# 多路召回与重排
+jieba>=0.42.1
+rank-bm25>=0.2.2
+httpx>=0.27.0
+
 # Embedding 二选一
 sentence-transformers>=3.0.0
 # dashscope>=1.20.0

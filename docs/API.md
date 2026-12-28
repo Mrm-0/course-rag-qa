@@ -55,7 +55,7 @@
 | 413 | 文件超过 50MB |
 | 422 | 请求体字段校验失败 |
 | 500 | 服务内部异常 |
-| 502 | 知识库检索失败（问答接口在建立流之前调用 Embedding 接口失败） |
+| 502 | 知识库检索失败（问答接口在建立流之前调用 Embedding 等检索环节失败） |
 
 ### 1.3 接口总览
 
@@ -92,12 +92,13 @@
 - 无需前缀，返回 `text/plain` 纯文本 `OK`，状态码 `200`。
 - 可用于前端或运维探活，公开接口。
 
-### 2.2 上传文件静态访问（预留）
+### 2.2 上传文件静态访问（查看原文）
 
 `GET /uploads/{stored_name}`
 
-- 后端将上传的原始文件挂载在 `/uploads` 静态目录下，供浏览器直接访问原文件。
-- 当前 `DocumentOut` 未返回 `stored_name` / `file_path` 字段，前端暂不需要使用；后续如要“查看原文”，可再开放该字段用于拼接 URL。
+- 后端将上传的原始文件挂载在 `/uploads` 静态目录下，供浏览器直接访问原文件（PDF / TXT / Markdown 等支持浏览器内联预览，DOCX 会触发下载）。
+- `DocumentOut` 已返回 `stored_name`、`file_path`，以及可直接使用的静态地址 `file_url`（值为 `/uploads/{stored_name}`）；前端可直接用 `file_url` 打开或嵌入原文。
+- 静态目录不做鉴权，地址中的 `stored_name` 为随机 UUID，不暴露原始文件名。
 
 ---
 
@@ -484,7 +485,7 @@ const { data } = await api.post('/documents', form, { timeout: 120000 })
 | 403 | `无权访问该会话` | `conversation_id` 属于其他用户 |
 | 404 | `课程不存在` | `course_id` 对应课程不存在 |
 | 404 | `会话不存在` | 传了 `conversation_id`，但会话不存在或不属于当前课程 |
-| 502 | `知识库检索失败：...` | 调用 Embedding 接口做向量检索时失败 |
+| 502 | `知识库检索失败：...` | 检索阶段失败，如调用 Embedding 接口做向量召回时出错 |
 | 422 | 校验错误数组 | `question` 为空或超长、缺少 `course_id` 等 |
 
 - 校验通过后返回 `200`，响应头：
@@ -532,7 +533,7 @@ data: {"conversation_id": 1, "message_id": 2}
 
 1. **会话自动关联与历史保存**：每次请求都会在数据库新增一条 `role="user"` 消息；流式结束后新增一条 `role="assistant"` 消息（`content` 为完整回答，`sources` 为引用列表）。新建会话的 `user_id` 自动设为当前用户，整次会话记录在 `conversation_id` 下。
 2. **多轮上下文**：携带 `conversation_id` 时，后端会把该会话最近 10 条历史消息（`HISTORY_WINDOW=10`）带入 Prompt，模型可理解“它/那这个条件”等指代。
-3. **检索**：先对问题做 Embedding，再在该课程的知识库内做 MMR 检索（TopK=5），只依据检索到的课程资料回答，并在结论处标注 `[编号]`；资料不足时会回答“根据现有课程资料无法确定”。
+3. **检索（多路召回 + 重排）**：在该课程的知识库内执行「语义向量召回（bge-m3 + MMR）+ BM25 关键词召回（jieba 分词）」两路召回，经 RRF（倒数排名融合）合并候选后，再由 `BAAI/bge-reranker-v2-m3` 重排，取最相关的 TopK=5 作为参考资料；重排服务未启用或调用失败时自动降级为 RRF 排序，不中断问答。模型只依据检索到的课程资料回答，并在结论处标注 `[编号]`；资料不足时会回答“根据现有课程资料无法确定”。
 4. **无知识库内容**：课程未上传任何可用文档时仍可发起问答，`sources` 返回 `[]`，模型会说明资料不足。
 5. **错误发生时机**：`401`/`403`/`404`/`502` 发生在 SSE 开始之前，按普通 JSON 错误处理；流式过程中的 `error` 事件需要前端在 SSE 回调中单独处理。
 6. **因为要携带 JSON 请求体与 Authorization 头，不能用原生 `EventSource`（只支持 GET、不能自定义头）**，请使用 `fetch` + `ReadableStream` 手动解析 SSE（示例见第 9 节）。
@@ -546,7 +547,7 @@ data: {"conversation_id": 1, "message_id": 2}
 | `filename` | string \| null | 来源文件名（上传时的原始文件名） |
 | `page` | int \| null | 页码（PDF 为实际页码，其他类型一般为 1） |
 | `content` | string | 命中的文本片段内容 |
-| `score` | number \| null | 相似度分数（余弦相似度，约 -1~1，越高越相关） |
+| `score` | number \| null | 相关性分数：重排开启且成功时为 reranker 的 `relevance_score`（约 0~1，越高越相关）；重排关闭或失败降级时为 RRF 融合分数（通常 0.01~0.05，越高越相关）。两种模式下的数值含义不同，前端只做展示、不要跨模式比较 |
 
 ---
 
@@ -681,6 +682,9 @@ data: {"conversation_id": 1, "message_id": 2}
 | `id` | int | 文档 ID |
 | `course_id` | int | 所属课程 ID |
 | `filename` | string | 原始文件名（含后缀） |
+| `stored_name` | string | 物理存储文件名（UUID + 扩展名） |
+| `file_path` | string | 原始文件在服务器上的存储路径 |
+| `file_url` | string | 原文静态访问地址：`/uploads/{stored_name}`（只读计算字段） |
 | `file_type` | string | 文件类型：`pdf` / `docx` / `md` / `markdown` / `txt` |
 | `file_size` | int | 文件字节数 |
 | `status` | string | 入库状态，见 8.1 |

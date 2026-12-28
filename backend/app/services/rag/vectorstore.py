@@ -71,6 +71,7 @@ class ChromaVectorStore:
         documents = (result.get("documents") or [[]])[0]
         metadatas = (result.get("metadatas") or [[]])[0]
         distances = (result.get("distances") or [[]])[0]
+        ids = (result.get("ids") or [[]])[0]
         raw_embeddings = result.get("embeddings")
         embeddings = raw_embeddings[0] if raw_embeddings is not None and len(raw_embeddings) else []
         hits: list[dict[str, Any]] = []
@@ -78,6 +79,7 @@ class ChromaVectorStore:
             embedding = embeddings[index] if index < len(embeddings) else []
             hits.append(
                 {
+                    "id": ids[index] if index < len(ids) else f"row-{index}",
                     "content": content,
                     "metadata": metadata or {},
                     "score": round(1.0 - float(distance), 4),
@@ -85,6 +87,22 @@ class ChromaVectorStore:
                 }
             )
         return hits
+
+    def get_course_documents(self, course_id: int) -> list[dict[str, Any]]:
+        """读取指定课程在 Chroma 中的全部切片（id/内容/元数据），供 BM25 等关键词检索使用。"""
+        if self.count() == 0:
+            return []
+        result = self._collection.get(
+            where={"course_id": course_id},
+            include=["documents", "metadatas"],
+        )
+        ids = result.get("ids") or []
+        documents = result.get("documents") or []
+        metadatas = result.get("metadatas") or []
+        return [
+            {"id": chunk_id, "content": content, "metadata": metadata or {}}
+            for chunk_id, content, metadata in zip(ids, documents, metadatas)
+        ]
 
     def search(self, query: str, course_id: int, top_k: int | None = None) -> list[dict[str, Any]]:
         k = top_k or settings.TOP_K

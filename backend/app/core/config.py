@@ -52,6 +52,16 @@ class Settings(BaseSettings):
     # MMR 检索参数：候选数量与相关性权重（越大越偏相关，越小越偏多样）
     MMR_FETCH_K: int = 20
     MMR_LAMBDA: float = 0.6
+    # 多路召回与重排参数
+    DENSE_RECALL_K: int = 10
+    BM25_RECALL_K: int = 10
+    RRF_K: int = 60
+    RERANK_CANDIDATES: int = 10
+    # 重排模型（OpenAI 兼容服务的 /rerank 接口，未配置 key 或调用失败时自动降级为 RRF 排序）
+    RERANK_ENABLED: bool = True
+    RERANK_BASE_URL: str = "https://api.siliconflow.cn/v1"
+    RERANK_API_KEY: str = ""
+    RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"
     # 多轮对话带入的历史消息条数上限
     HISTORY_WINDOW: int = 10
 
