@@ -2,7 +2,8 @@ import asyncio
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -11,10 +12,18 @@ from app.models import Course, Document
 from app.schemas.document import DocumentOut
 from app.services.document_service import ingest_document
 from app.services.rag.loader import SUPPORTED_EXTENSIONS
+from app.services.rag.vectorstore import get_vector_store
 
 router = APIRouter(prefix="/documents", tags=["文档管理"])
 
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024
+
+
+async def _get_document_or_404(document_id: int, db: AsyncSession) -> Document:
+    document = await db.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文档不存在")
+    return document
 
 
 @router.post("", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
@@ -70,6 +79,64 @@ async def upload_document(
     except Exception as exc:
         document.status = "failed"
         document.error_message = f"文档入库失败：{exc}"
+
+    await db.commit()
+    await db.refresh(document)
+    return document
+
+
+@router.get("", response_model=list[DocumentOut])
+async def list_documents(
+    course_id: int = Query(..., description="所属课程 ID"),
+    db: AsyncSession = Depends(get_db),
+) -> list[Document]:
+    course = await db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="课程不存在")
+    result = await db.execute(
+        select(Document).where(Document.course_id == course_id).order_by(Document.id.desc())
+    )
+    return list(result.scalars().all())
+
+
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_document(document_id: int, db: AsyncSession = Depends(get_db)) -> Response:
+    document = await _get_document_or_404(document_id, db)
+    store = get_vector_store()
+    await asyncio.to_thread(store.delete_by_doc, document.id)
+    try:
+        Path(document.file_path).unlink(missing_ok=True)
+    except OSError:
+        pass
+    await db.delete(document)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{document_id}/reindex", response_model=DocumentOut)
+async def reindex_document(document_id: int, db: AsyncSession = Depends(get_db)) -> Document:
+    document = await _get_document_or_404(document_id, db)
+    file_path = Path(document.file_path)
+    if not file_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="原始文件不存在，无法重建索引"
+        )
+
+    document.status = "processing"
+    document.error_message = None
+    await db.commit()
+
+    try:
+        chunk_count = await asyncio.to_thread(
+            ingest_document, file_path, document.filename, document.id, document.course_id
+        )
+        document.status = "ready"
+        document.chunk_count = chunk_count
+        document.error_message = None
+    except Exception as exc:
+        document.status = "failed"
+        document.chunk_count = 0
+        document.error_message = f"重建索引失败：{exc}"
 
     await db.commit()
     await db.refresh(document)
