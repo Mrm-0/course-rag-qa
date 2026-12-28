@@ -35,7 +35,7 @@ class Settings(BaseSettings):
 
     # 检索与切分参数
     CHUNK_SIZE: int = 500
-    CHUNK_OVERLAP: int = 80
+    CHUNK_OVERLAP: int = 50
     TOP_K: int = 5
 
     # 跨域来源（前端开发地址）
