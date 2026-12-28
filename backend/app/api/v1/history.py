@@ -1,0 +1,46 @@
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.db.session import get_db
+from app.models import Conversation, Message
+from app.schemas.history import ConversationDetail, ConversationOut
+
+router = APIRouter(prefix="/conversations", tags=["会话历史"])
+
+
+@router.get("", response_model=list[ConversationOut])
+async def list_conversations(
+    course_id: int | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> list[Conversation]:
+    stmt = select(Conversation).order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+    if course_id is not None:
+        stmt = stmt.where(Conversation.course_id == course_id)
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
+
+
+@router.get("/{conversation_id}", response_model=ConversationDetail)
+async def get_conversation(conversation_id: int, db: AsyncSession = Depends(get_db)) -> ConversationDetail:
+    stmt = (
+        select(Conversation)
+        .where(Conversation.id == conversation_id)
+        .options(selectinload(Conversation.messages))
+    )
+    conversation = (await db.execute(stmt)).scalar_one_or_none()
+    if conversation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="会话不存在")
+    return ConversationDetail.model_validate(conversation)
+
+
+@router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(conversation_id: int, db: AsyncSession = Depends(get_db)) -> Response:
+    conversation = await db.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="会话不存在")
+    await db.execute(delete(Message).where(Message.conversation_id == conversation_id))
+    await db.delete(conversation)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
