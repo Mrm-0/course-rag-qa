@@ -1,0 +1,30 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+sse-starlette>=2.1.0
+pydantic>=2.7.0
+pydantic-settings>=2.2.0
+
+sqlalchemy>=2.0.30
+aiosqlite>=0.20.0
+
+langchain>=0.3.0
+langchain-core>=0.3.0
+langchain-community>=0.3.0
+langchain-chroma>=0.1.4
+langchain-openai>=0.2.0
+chromadb>=0.5.0
+
+# Embedding 二选一
+sentence-transformers>=3.0.0
+# dashscope>=1.20.0
+
+# 文档解析
+pypdf>=4.2.0
+python-docx>=1.1.0
+python-pptx>=0.6.23
+markdown>=3.6
+
+# 鉴权（可选）
+pyjwt>=2.8.0
+passlib[bcrypt]>=1.7.4
