@@ -25,7 +25,23 @@ function handleLogout(): void {
     <header class="topbar">
       <div class="topbar__inner glass">
         <RouterLink to="/chat" class="brand" aria-label="知问 · 课程知识库问答">
-          <span class="brand__mark"></span>
+          <span class="brand__mark" aria-hidden="true">
+            <svg class="brand__icon" viewBox="0 0 32 32">
+              <g
+                fill="none"
+                stroke="#fff"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M16 10.4C13.6 8.6 11 8 8 8.4v13.2c3-.4 5.6.2 8 1.8 2.4-1.6 5-2.2 8-1.8V8.4c-3-.4-5.6.2-8 2Z"
+                />
+                <path d="M16 10.4v13" />
+              </g>
+              <path d="M26 4.4l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" fill="#ffe7b0" />
+            </svg>
+          </span>
           <span class="brand__text">知问<small>课程知识库</small></span>
         </RouterLink>
 
@@ -108,12 +124,33 @@ function handleLogout(): void {
 }
 
 .brand__mark {
+  position: relative;
   width: 28px;
   height: 28px;
+  display: grid;
+  place-items: center;
   border-radius: 10px;
   background: var(--grad-warm);
-  box-shadow: 0 5px 12px rgba(255, 107, 129, 0.35);
+  box-shadow:
+    0 5px 12px rgba(255, 107, 129, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  overflow: hidden;
   flex: none;
+}
+
+.brand__mark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 30% 22%, rgba(255, 255, 255, 0.35), transparent 62%);
+  pointer-events: none;
+}
+
+.brand__icon {
+  position: relative;
+  z-index: 1;
+  width: 17px;
+  height: 17px;
 }
 
 .brand__text {

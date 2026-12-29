@@ -365,7 +365,28 @@ watch(loadingDetail, (v) => {
             </template>
 
             <div v-else class="welcome">
-              <span class="welcome__mark" aria-hidden="true"></span>
+              <span class="welcome__mark" aria-hidden="true">
+                <span class="welcome__dot welcome__dot--a"></span>
+                <span class="welcome__dot welcome__dot--b"></span>
+                <svg class="welcome__icon" viewBox="0 0 32 32">
+                  <g
+                    fill="none"
+                    stroke="#fff"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M16 10.4C13.6 8.6 11 8 8 8.4v13.2c3-.4 5.6.2 8 1.8 2.4-1.6 5-2.2 8-1.8V8.4c-3-.4-5.6.2-8 2Z"
+                    />
+                    <path d="M16 10.4v13" />
+                  </g>
+                  <path
+                    d="M26 4.4l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z"
+                    fill="#ffe7b0"
+                  />
+                </svg>
+              </span>
               <h2>向《{{ course.name }}》提问</h2>
               <p>回答只依据该课程已入库的资料，并附上引用来源；资料不足时会直接说明。</p>
               <div class="welcome__chips">
@@ -684,12 +705,56 @@ watch(loadingDetail, (v) => {
 }
 
 .welcome__mark {
-  width: 48px;
-  height: 48px;
-  border-radius: 18px;
+  position: relative;
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
   background: var(--grad-warm);
-  box-shadow: 0 10px 24px rgba(255, 107, 129, 0.32);
+  box-shadow:
+    0 12px 26px rgba(255, 107, 129, 0.32),
+    0 0 0 6px rgba(255, 122, 92, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
   margin-bottom: 4px;
+}
+
+.welcome__mark::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle at 30% 22%, rgba(255, 255, 255, 0.35), transparent 62%);
+  pointer-events: none;
+}
+
+.welcome__icon {
+  position: relative;
+  width: 30px;
+  height: 30px;
+}
+
+.welcome__dot {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.welcome__dot--a {
+  width: 8px;
+  height: 8px;
+  top: -6px;
+  right: -4px;
+  background: #ffd9a8;
+  box-shadow: 0 2px 6px rgba(255, 107, 129, 0.3);
+}
+
+.welcome__dot--b {
+  width: 5px;
+  height: 5px;
+  bottom: -5px;
+  left: -3px;
+  background: rgba(255, 255, 255, 0.92);
 }
 
 .welcome h2 {
