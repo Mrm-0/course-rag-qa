@@ -15,7 +15,6 @@ services:
       CHROMA_DIR: /app/data/chroma
       UPLOAD_DIR: /app/data/uploads
       LOG_DIR: /app/logs
-      HF_HOME: /app/data/hf_cache
     volumes:
       - ../backend/data:/app/data
       - ../backend/logs:/app/logs

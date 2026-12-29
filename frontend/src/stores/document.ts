@@ -3,12 +3,16 @@ import { defineStore } from 'pinia'
 import {
   DOCUMENT_PAGE_SIZE,
   deleteDocument,
+  getDocument,
   listDocuments,
   reindexDocument,
   uploadDocument,
 } from '@/api/document'
 import { getErrorMessage } from '@/api/http'
 import type { DocumentOut } from '@/types'
+
+const PROCESSING_POLL_INTERVAL = 1500
+const PROCESSING_TIMEOUT = 10 * 60 * 1000
 
 /**
  * 按课程缓存文档列表，并统一处理上传 / 删除 / 重建索引 / 分页后的列表同步，
@@ -139,6 +143,33 @@ export const useDocumentStore = defineStore('document', () => {
     docsByCourse.value[courseId] = docsOfCourse(courseId).filter((d) => d.id !== doc.id)
   }
 
+  /** 刷新单个文档并同步到列表缓存；请求失败时返回 null（由调用方决定是否重试） */
+  async function refreshDoc(courseId: number, docId: number): Promise<DocumentOut | null> {
+    try {
+      const doc = await getDocument(docId)
+      upsert(courseId, doc)
+      return doc
+    } catch {
+      return null
+    }
+  }
+
+  /** 轮询后台入库/重建任务直到离开 processing 状态或超时，返回最新文档记录 */
+  async function waitForProcessing(courseId: number, docId: number): Promise<DocumentOut> {
+    const deadline = Date.now() + PROCESSING_TIMEOUT
+    let doc = await getDocument(docId)
+    upsert(courseId, doc)
+    while (
+      (doc.status === 'processing' || doc.status === 'pending') &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => window.setTimeout(resolve, PROCESSING_POLL_INTERVAL))
+      doc = await getDocument(docId)
+      upsert(courseId, doc)
+    }
+    return doc
+  }
+
   function clearCourse(courseId: number): void {
     fetchSeq[courseId] = (fetchSeq[courseId] ?? 0) + 1
     delete docsByCourse.value[courseId]
@@ -176,6 +207,8 @@ export const useDocumentStore = defineStore('document', () => {
     upload,
     reindex,
     remove,
+    refreshDoc,
+    waitForProcessing,
     clearCourse,
     reset,
   }

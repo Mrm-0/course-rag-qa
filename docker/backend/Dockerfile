@@ -7,9 +7,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# 先安装 CPU 版 PyTorch，避免 sentence-transformers 拉取 CUDA 依赖导致镜像过大
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 

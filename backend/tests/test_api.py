@@ -1,9 +1,10 @@
 import re
+import time
 
 import pytest
 
 from app.core.config import settings, validate_security_settings
-from app.services import chat_service
+from app.services import chat_service, document_service
 
 
 def _create_course(client, headers, name="测试课程"):
@@ -19,6 +20,18 @@ def _upload_txt(client, headers, course_id, filename="笔记.txt", content="死�
         files={"file": (filename, content.encode("utf-8"), "text/plain")},
         headers=headers,
     )
+
+
+def _wait_document(client, headers, doc_id, timeout=5.0):
+    """轮询文档详情直到后台入库/重建结束。"""
+    deadline = time.monotonic() + timeout
+    while True:
+        resp = client.get(f"/api/v1/documents/{doc_id}", headers=headers)
+        assert resp.status_code == 200, resp.text
+        doc = resp.json()
+        if doc["status"] not in ("processing", "pending") or time.monotonic() >= deadline:
+            return doc
+        time.sleep(0.05)
 
 
 def _parse_sse(text: str) -> dict[str, list[str]]:
@@ -106,16 +119,18 @@ def test_document_upload_list_preview_and_delete(client, register):
     assert client.put(f"/api/v1/courses/{course_id}", json={"name": "x"}, headers=bob_headers).status_code == 403
     assert client.delete(f"/api/v1/courses/{course_id}", headers=bob_headers).status_code == 403
 
-    # 上传
+    # 上传：接口立即返回 processing，后台完成入库
     upload = _upload_txt(client, alice_headers, course_id)
     assert upload.status_code == 201, upload.text
     doc = upload.json()
     assert doc["filename"] == "笔记.txt"
-    assert doc["status"] == "ready"
-    assert doc["chunk_count"] >= 1
+    assert doc["status"] == "processing"
     assert doc["file_url"] == f"/api/v1/documents/{doc['id']}/file"
     assert "file_path" not in doc
     doc_id = doc["id"]
+    doc = _wait_document(client, alice_headers, doc_id)
+    assert doc["status"] == "ready"
+    assert doc["chunk_count"] >= 1
 
     # 列表
     listing = client.get(f"/api/v1/documents?course_id={course_id}", headers=alice_headers)
@@ -250,6 +265,48 @@ def test_document_detail_dedup_and_pagination(client, register):
     p2 = client.get("/api/v1/courses?limit=2&offset=2", headers=headers)
     assert len(p1.json()) == 2 and len(p2.json()) == 2
     assert client.get("/api/v1/courses?limit=201", headers=headers).status_code == 422
+
+
+def test_document_upload_and_reindex_are_async(client, register, monkeypatch):
+    headers, _ = register()
+    course = _create_course(client, headers, "异步入库课程")
+    course_id = course["id"]
+
+    upload = _upload_txt(client, headers, course_id, filename="异步.txt", content="异步入库内容。")
+    assert upload.status_code == 201, upload.text
+    created = upload.json()
+    assert created["status"] == "processing"
+    doc = _wait_document(client, headers, created["id"])
+    assert doc["status"] == "ready"
+    assert doc["chunk_count"] >= 1
+
+    reindex = client.post(f"/api/v1/documents/{doc['id']}/reindex", headers=headers)
+    assert reindex.status_code == 200, reindex.text
+    assert reindex.json()["status"] == "processing"
+    rebuilt = _wait_document(client, headers, doc["id"])
+    assert rebuilt["status"] == "ready"
+    assert rebuilt["chunk_count"] >= 1
+
+    def failing_ingest(*args, **kwargs):
+        raise RuntimeError("embedding down")
+
+    monkeypatch.setattr(document_service, "ingest_document", failing_ingest)
+    failed_upload = _upload_txt(
+        client, headers, course_id, filename="失败.txt", content="会失败的文档。"
+    )
+    assert failed_upload.status_code == 201, failed_upload.text
+    failed_doc = _wait_document(client, headers, failed_upload.json()["id"])
+    assert failed_doc["status"] == "failed"
+    assert failed_doc["chunk_count"] == 0
+    assert "文档入库失败：embedding down" in failed_doc["error_message"]
+
+    failed_reindex = client.post(f"/api/v1/documents/{doc['id']}/reindex", headers=headers)
+    assert failed_reindex.status_code == 200, failed_reindex.text
+    assert failed_reindex.json()["status"] == "processing"
+    failed_rebuild = _wait_document(client, headers, doc["id"])
+    assert failed_rebuild["status"] == "failed"
+    assert failed_rebuild["chunk_count"] == 0
+    assert "重建索引失败：embedding down" in failed_rebuild["error_message"]
 
 
 def test_question_whitespace_rejected(client, register):

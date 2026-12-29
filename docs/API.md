@@ -330,7 +330,7 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 - 同课程内容去重：服务端按文件内容 SHA-256 判断，同一课程下已存在相同内容的文档时返回 `409`，不同课程允许上传相同内容
 - 并发控制：文档解析与向量化受 `INGEST_MAX_CONCURRENCY`（默认 2）限制，避免多个长请求同时占用 Embedding 接口
 - 大小限制：单文件最大 50MB（超过返回 `413`）
-- 处理流程（**同步完成**）：保存文件 → 解析提取文字 → 切分（chunk_size=500，overlap=50）→ 调用 Embedding 接口向量化 → 写入 Chroma（按 `course_id` 隔离）→ 更新文档状态
+- 处理流程（**异步后台执行**）：保存文件并创建 `processing` 记录后立即返回 → 后台任务在并发闸门内解析提取文字、切分（chunk_size=500，overlap=50）、调用 Embedding 接口向量化、写入 Chroma（按 `course_id` 隔离）→ 回写文档状态为 `ready` 或 `failed`
 - 请求示例（axios，已配置 Authorization 拦截器）：
 
 ```ts
@@ -340,9 +340,9 @@ form.append('file', file)
 const { data } = await api.post('/documents', form, { timeout: 120000 })
 ```
 
-- 响应：`201`，`DocumentOut`（接口返回时已是最终状态）
+- 响应：`201`，`DocumentOut`（上传接口立即返回，此时 `status` 为 `processing`；后续通过 `GET /api/v1/documents/{document_id}` 轮询直到 `ready` / `failed`）
 
-成功示例：
+创建成功示例（后台处理中）：
 
 ```json
 {
@@ -353,14 +353,14 @@ const { data } = await api.post('/documents', form, { timeout: 120000 })
   "file_url": "/api/v1/documents/3/file",
   "file_type": "md",
   "file_size": 1086,
-  "status": "ready",
-  "chunk_count": 4,
+  "status": "processing",
+  "chunk_count": 0,
   "error_message": null,
   "created_at": "2026-12-28T10:35:52"
 }
 ```
 
-解析/入库失败示例（文件已保存、记录已创建，但未写入向量库）：
+后台入库成功后 `GET /api/v1/documents/{document_id}` 返回 `status="ready"` 且 `chunk_count` 大于 0；解析/入库失败示例（文件已保存、记录已创建，但未写入向量库）：
 
 ```json
 {
@@ -382,7 +382,7 @@ const { data } = await api.post('/documents', form, { timeout: 120000 })
 
 | 值 | 含义 |
 | --- | --- |
-| `processing` | 处理中（仅入库过程中短暂的数据库状态，接口响应一般不会返回该值） |
+| `processing` | 处理中（上传或重建索引后立即返回该状态，后台入库完成后变为 `ready` / `failed`） |
 | `pending` | 待处理（模型保留状态，当前流程不会出现） |
 | `ready` | 已解析并完成向量入库，可被问答检索到 |
 | `failed` | 解析或入库失败，原因见 `error_message`（该文件不会被问答引用） |
@@ -401,9 +401,9 @@ const { data } = await api.post('/documents', form, { timeout: 120000 })
 | 422 | 校验错误数组 | 缺少 `course_id` 或 `file` |
 
 - 前端注意事项：
-  - 该请求会等待解析 + 向量化完成，普通文档约需数秒（调用远程 Embedding API），**axios 超时需要调大**（建议 ≥ 60s，大 PDF 可设 120s）。
-  - 上传时建议展示 loading 状态；返回后根据 `status === 'ready'` 判断成功，`failed` 时提示 `error_message`。
-  - 上传成功后可通过 `GET /api/v1/documents?course_id=` 刷新文档列表（见 5.2）。
+  - 上传接口只等待文件传输完成，解析与向量化在后台进行；上传请求可保留适当超时（大文件可设 120s）。
+  - 返回 `status === 'processing'` 时，定时轮询 `GET /api/v1/documents/{document_id}`（建议 1.5–2s）直到 `ready` / `failed`：`ready` 提示成功，`failed` 提示 `error_message`。
+  - 也可通过 `GET /api/v1/documents?course_id=` 刷新文档列表观察状态（见 5.2）；后台服务重启时未完成的 `processing` 文档会被标记为 `failed`，可再次重建索引。
 
 ### 5.2 获取文档列表
 
@@ -467,9 +467,9 @@ const { data } = await api.post('/documents', form, { timeout: 120000 })
 
 - 需要请求头：`Authorization: Bearer <token>`
 - 请求体：无
-- 处理流程（**同步完成**，与上传一致）：读取已保存的原始文件 → 重新解析、切分（chunk_size=500，overlap=50）→ 重新调用 Embedding 向量化 → 覆盖写入该文档在 Chroma 中的向量切片 → 更新文档状态与 `chunk_count`
+- 处理流程（**异步后台执行**，与上传一致）：校验后将文档置为 `processing` 并立即返回 → 后台读取已保存的原始文件，重新解析、切分（chunk_size=500，overlap=50）、调用 Embedding 向量化、覆盖写入 Chroma 向量切片 → 回写状态为 `ready` / `failed` 与 `chunk_count`
 - 可用于重试此前入库失败（`failed`）的文档，或刷新已有文档的向量索引
-- 响应：`200`，`DocumentOut`（接口返回时已是最终状态；重建失败时返回 `status="failed"` 且 `error_message` 以 `重建索引失败：` 开头，`chunk_count=0`）
+- 响应：`200`，`DocumentOut`（接口立即返回 `status="processing"`；后台完成后通过 `GET /api/v1/documents/{document_id}` 查询结果，失败时 `error_message` 以 `重建索引失败：` 开头、`chunk_count=0`）
 - 错误响应：
 
 | 状态码 | detail 示例 | 触发条件 |
@@ -481,8 +481,8 @@ const { data } = await api.post('/documents', form, { timeout: 120000 })
 | 404 | `文档不存在` | `document_id` 无效 |
 
 - 前端注意事项：
-  - 该请求同样会等待解析 + 向量化完成，**axios 超时与上传一致调大至 120s**，请求期间展示处理中状态。
-  - 返回 `status === 'ready'` 即重建成功；`failed` 时提示 `error_message`。
+  - 接口立即返回 `processing`，请求期间与后台处理期间都应展示处理中状态并禁用重复操作。
+  - 轮询 `GET /api/v1/documents/{document_id}` 直到 `ready`（成功）或 `failed`（提示 `error_message`）。
 
 ---
 
@@ -803,7 +803,7 @@ api.interceptors.response.use(
 
 - Vite 开发代理已在 `frontend/vite.config.ts` 配置：`/api` → `http://localhost:8000`。
 - 登录/注册成功后保存返回的 `access_token`（建议 `localStorage`）和 `user`（建议 Pinia 用户 store）；发送前用 `/auth/me` 校验令牌有效性。
-- 文件上传（`POST /documents`）与重建索引（`POST /documents/{id}/reindex`）单独把 `timeout` 调大到 `120000`。
+- 文件上传（`POST /documents`）可单独把 `timeout` 调大到 `120000` 以适配大文件传输；解析与向量化在后台进行，前端轮询文档详情获取最终状态。
 - 统一错误处理：`error.response?.data?.detail`，注意 `detail` 可能是字符串也可能是 422 的数组；`401` 已在拦截器处理，`403` 可提示“无权访问”；`409` 需按场景展示后端返回的 `detail`（如用户名已存在、上传了相同内容的文档）。
 - 分页：`/courses`、`/documents`、`/conversations` 均支持 `limit`（默认 50，最大 200）和 `offset`；若前端不传参数，超过 50 条的旧数据不会出现在第一页，建议按需传入分页参数或增大 `limit`。
 
@@ -931,7 +931,7 @@ export async function streamChat(
 | 注册返回 409 | 用户名已被占用，提示用户更换 |
 | 上传返回 409 | 同课程下已存在内容完全相同的文档；展示后端 detail 即可，如需重新解析请对已有文档调用重建索引 |
 | 直接打开 `file_url` 返回 401 | `/documents/{id}/file` 需要 `Authorization` 头，浏览器地址栏/`<iframe>` 不会附带令牌；需用 axios `responseType: 'blob'` 获取后通过 `URL.createObjectURL` 预览或下载 |
-| 上传很慢或超时 | 同步等待 Embedding 接口与向量入库，axios timeout 调大；首次调用远程向量接口可能较慢；同一时间解析任务受后端并发上限限制 |
+| 上传后一直是 `processing` | 后台任务正在解析与向量化（受 `INGEST_MAX_CONCURRENCY` 限制）；若服务重启，卡住的文档会转为 `failed` 并提示重建索引 |
 | 上传返回 `failed` | 扫描件 PDF 无文字层、文件损坏或为空；直接把 `error_message` 显示给用户 |
 | 问答返回 502 | 知识库检索失败（Embedding 等服务异常）；本次不会创建/写入会话，可直接重试 |
 | SSE 一直没内容 | 用 Postman 等工具确认接口能正常流式返回；检查前端是否用了原生 `EventSource`（不支持 POST 与自定义头，需改用 fetch 流式读取）；确认 fetch 携带了 `Authorization` 头 |

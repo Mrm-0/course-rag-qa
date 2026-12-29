@@ -67,12 +67,18 @@ async function handleFile(file: File): Promise<void> {
     const doc = await docStore.upload(props.courseId, file, (p) => {
       progress.value = p
     })
-    if (doc.status === 'ready') {
-      toast.success(`《${doc.filename}》已入库，共 ${doc.chunk_count} 个切片`)
-    } else {
-      const msg = doc.error_message || '文档入库失败'
+    const finalDoc =
+      doc.status === 'processing' || doc.status === 'pending'
+        ? await docStore.waitForProcessing(props.courseId, doc.id)
+        : doc
+    if (finalDoc.status === 'ready') {
+      toast.success(`《${finalDoc.filename}》已入库，共 ${finalDoc.chunk_count} 个切片`)
+    } else if (finalDoc.status === 'failed') {
+      const msg = finalDoc.error_message || '文档入库失败'
       errorMsg.value = msg
       toast.error(msg)
+    } else {
+      toast.info(`《${finalDoc.filename}》仍在后台处理中，稍后可在文档列表查看`)
     }
   } catch (err) {
     const msg = getErrorMessage(err)
@@ -127,13 +133,13 @@ async function handleFile(file: File): Promise<void> {
     >
       <template v-if="uploading">
         <span class="spinner"></span>
-        <p class="upload__zone-title">正在上传并入库…</p>
+        <p class="upload__zone-title">正在上传…</p>
         <div class="upload__bar"><i :style="{ width: `${progress}%` }"></i></div>
         <p class="upload__zone-desc">
           {{
             progress < 100
               ? `上传中 ${progress}%`
-              : '文件已上传，正在解析与向量化，普通文档约需数秒'
+              : '文件已上传，正在后台解析与向量化，普通文档约需数秒'
           }}
         </p>
       </template>

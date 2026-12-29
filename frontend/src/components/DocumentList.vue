@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getDocument } from '@/api/document'
 import { getErrorMessage } from '@/api/http'
 import { useDocumentStore } from '@/stores/document'
@@ -61,6 +61,45 @@ async function handleLoadMore(): Promise<void> {
 onMounted(() => {
   void refresh()
 })
+
+const hasBusyDocs = computed(() =>
+  docs.value.some((d) => d.status === 'processing' || d.status === 'pending'),
+)
+let busyTimer: number | null = null
+
+function stopBusyPolling(): void {
+  if (busyTimer !== null) {
+    window.clearInterval(busyTimer)
+    busyTimer = null
+  }
+}
+
+/** 存在后台处理中的文档时定时刷新其状态，状态稳定后自动停止 */
+function startBusyPolling(): void {
+  if (busyTimer !== null) return
+  busyTimer = window.setInterval(() => {
+    if (!hasBusyDocs.value) {
+      stopBusyPolling()
+      return
+    }
+    for (const doc of docs.value) {
+      if (doc.status === 'processing' || doc.status === 'pending') {
+        void docStore.refreshDoc(props.courseId, doc.id)
+      }
+    }
+  }, 2000)
+}
+
+watch(
+  hasBusyDocs,
+  (busy) => {
+    if (busy) startBusyPolling()
+    else stopBusyPolling()
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(stopBusyPolling)
 
 watch(
   () => props.courseId,
@@ -138,10 +177,17 @@ async function handleReindex(doc: DocumentOut): Promise<void> {
   if (isBusy(doc)) return
   try {
     const updated = await docStore.reindex(props.courseId, doc)
-    if (updated.status === 'ready') {
-      toast.success(`《${updated.filename}》索引已重建，共 ${updated.chunk_count} 个切片`)
+    let finalDoc = updated
+    if (updated.status === 'processing' || updated.status === 'pending') {
+      toast.info(`《${updated.filename}》已开始重建索引，正在后台处理…`)
+      finalDoc = await docStore.waitForProcessing(props.courseId, updated.id)
+    }
+    if (finalDoc.status === 'ready') {
+      toast.success(`《${finalDoc.filename}》索引已重建，共 ${finalDoc.chunk_count} 个切片`)
+    } else if (finalDoc.status === 'failed') {
+      toast.error(finalDoc.error_message || '重建索引失败')
     } else {
-      toast.error(updated.error_message || '重建索引失败')
+      toast.info(`《${finalDoc.filename}》仍在后台处理中，请稍后刷新查看`)
     }
   } catch (err) {
     toast.error(getErrorMessage(err))

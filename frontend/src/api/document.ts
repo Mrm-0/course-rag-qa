@@ -12,7 +12,8 @@ export function getFileExtension(filename: string): string {
 }
 
 /**
- * 上传文档并同步完成解析 / 切分 / 向量化入库（接口返回时已是最终状态）。
+ * 上传文档：保存文件后立即返回 processing，解析 / 切分 / 向量化在后台进行，
+ * 需轮询 getDocument 直到 ready / failed。
  * 超时放宽至 120s，可传 onProgress 获取上传进度（0-100）。
  * 同课程重复内容（409）、格式不支持（400）、超过 50MB（413）等直接抛出后端 detail。
  */
@@ -77,8 +78,8 @@ export function deleteDocument(id: number): Promise<void> {
 }
 
 /**
- * 重建文档索引：后端读取已保存的原始文件重新解析、切分、向量化（同步完成）。
- * 与上传一样超时放宽至 120s；重建失败时仍返回 200，但 status 为 failed。
+ * 重建文档索引：后端将文档置为 processing 并立即返回，后台重新解析、切分、向量化，
+ * 需轮询 getDocument 直到 ready / failed。
  */
 export function reindexDocument(id: number): Promise<DocumentOut> {
   return post<DocumentOut>(`/documents/${id}/reindex`, undefined, { timeout: 120_000 })

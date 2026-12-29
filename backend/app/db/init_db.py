@@ -1,7 +1,9 @@
+from sqlalchemy import update
+
 from app import models  # noqa: F401  确保所有模型已注册到 Base.metadata
 from app.core.config import settings
 from app.db.base import Base
-from app.db.session import engine
+from app.db.session import AsyncSessionLocal, engine
 
 
 async def init_db() -> None:
@@ -20,3 +22,19 @@ async def init_db() -> None:
             await conn.exec_driver_sql(
                 "CREATE INDEX IF NOT EXISTS ix_documents_content_hash ON documents (content_hash)"
             )
+
+
+async def recover_interrupted_documents() -> int:
+    """服务重启时把仍处于 processing 的文档标记为失败，避免永远卡在处理中。"""
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            update(models.Document)
+            .where(models.Document.status == "processing")
+            .values(
+                status="failed",
+                chunk_count=0,
+                error_message="服务重启导致入库中断，请重建索引",
+            )
+        )
+        await session.commit()
+        return result.rowcount or 0

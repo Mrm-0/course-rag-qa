@@ -1,7 +1,18 @@
 import asyncio
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +23,7 @@ from app.core.logging import get_logger
 from app.db.session import get_db
 from app.models import Document, User
 from app.schemas.document import DocumentOut
-from app.services.document_service import get_ingest_semaphore, ingest_document
+from app.services.document_service import process_document
 from app.services.rag.vectorstore import get_vector_store
 from app.utils.files import (
     FileValidationError,
@@ -37,6 +48,7 @@ async def _get_owned_document(document_id: int, current_user: User, db: AsyncSes
 
 @router.post("", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
 async def upload_document(
+    background_tasks: BackgroundTasks,
     course_id: int = Form(...),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
@@ -80,20 +92,7 @@ async def upload_document(
     await db.commit()
     await db.refresh(document)
 
-    try:
-        async with get_ingest_semaphore():
-            chunk_count = await asyncio.to_thread(
-                ingest_document, file_path, original_name, document.id, course_id
-            )
-        document.status = "ready"
-        document.chunk_count = chunk_count
-        document.error_message = None
-    except Exception as exc:
-        document.status = "failed"
-        document.error_message = f"文档入库失败：{exc}"
-
-    await db.commit()
-    await db.refresh(document)
+    background_tasks.add_task(process_document, document.id, "文档入库失败：")
     return document
 
 
@@ -173,6 +172,7 @@ async def delete_document(
 @router.post("/{document_id}/reindex", response_model=DocumentOut)
 async def reindex_document(
     document_id: int,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Document:
@@ -190,20 +190,7 @@ async def reindex_document(
     document.status = "processing"
     document.error_message = None
     await db.commit()
-
-    try:
-        async with get_ingest_semaphore():
-            chunk_count = await asyncio.to_thread(
-                ingest_document, file_path, document.filename, document.id, document.course_id
-            )
-        document.status = "ready"
-        document.chunk_count = chunk_count
-        document.error_message = None
-    except Exception as exc:
-        document.status = "failed"
-        document.chunk_count = 0
-        document.error_message = f"重建索引失败：{exc}"
-
-    await db.commit()
     await db.refresh(document)
+
+    background_tasks.add_task(process_document, document.id, "重建索引失败：")
     return document
