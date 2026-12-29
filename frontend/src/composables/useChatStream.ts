@@ -1,6 +1,8 @@
 import { reactive, ref } from 'vue'
 import { streamChat } from '@/api/chat'
 import { getConversation } from '@/api/history'
+import { ApiError } from '@/api/http'
+import { useToast } from '@/composables/useToast'
 import type { ChatMessage, ConversationDetail } from '@/types'
 
 function isAbortError(err: unknown): boolean {
@@ -12,6 +14,7 @@ function isAbortError(err: unknown): boolean {
  * 首轮提问不传 conversation_id，收到 meta 事件后保存后端自动创建的会话 ID，后续追问自动带上。
  */
 export function useChatStream() {
+  const toast = useToast()
   const conversationId = ref<number | null>(null)
   const messages = ref<ChatMessage[]>([])
   const streaming = ref(false)
@@ -71,12 +74,14 @@ export function useChatStream() {
     streaming.value = true
     const ac = new AbortController()
     controller = ac
+    let metaReceived = false
 
     try {
       await streamChat(
         { course_id: courseId, question, conversation_id: conversationId.value },
         {
           onMeta: (d) => {
+            metaReceived = true
             conversationId.value = d.conversation_id
           },
           onSources: (sources) => {
@@ -93,7 +98,6 @@ export function useChatStream() {
           onError: (d) => {
             assistant.pending = false
             assistant.error = d.message
-            assistant.stopped = !d.partial
           },
         },
         ac.signal,
@@ -109,7 +113,16 @@ export function useChatStream() {
           assistant.error = '已停止生成，已输出内容可能未保存'
         }
       } else {
-        assistant.error = err instanceof Error ? err.message : '请求失败'
+        const status = err instanceof ApiError ? err.status : 0
+        const message = err instanceof Error ? err.message : '请求失败'
+        assistant.error = message
+        assistant.errorStatus = status
+        // 建立 SSE 流之前失败（502/403/404/422/网络错误）时后端未保存本次提问，可直接重试
+        const preStream = !metaReceived
+        assistant.retryable = preStream && status !== 401
+        if (preStream && status !== 401) {
+          toast.error(message)
+        }
       }
     } finally {
       assistant.pending = false

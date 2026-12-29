@@ -1,7 +1,23 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
+import { useAuthStore } from '@/stores/auth'
 
-const { toasts, dismiss } = useToast()
+const { toasts, dismiss, info } = useToast()
+const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+
+const userInitial = computed(() => (auth.user?.username ?? '?').slice(0, 1).toUpperCase())
+
+function handleLogout(): void {
+  auth.logout()
+  info('已退出登录')
+  if (route.meta.requiresAuth) {
+    void router.replace({ name: 'login' })
+  }
+}
 </script>
 
 <template>
@@ -13,13 +29,26 @@ const { toasts, dismiss } = useToast()
           <span class="brand__text">知问<small>课程知识库</small></span>
         </RouterLink>
 
-        <nav class="nav" aria-label="主导航">
-          <RouterLink to="/chat" class="nav__item">问答</RouterLink>
-          <RouterLink to="/kb" class="nav__item">知识库</RouterLink>
-          <RouterLink to="/history" class="nav__item">历史记录</RouterLink>
-        </nav>
+        <template v-if="auth.isAuthenticated">
+          <nav class="nav" aria-label="主导航">
+            <RouterLink to="/chat" class="nav__item">问答</RouterLink>
+            <RouterLink to="/kb" class="nav__item">知识库</RouterLink>
+            <RouterLink to="/history" class="nav__item">历史记录</RouterLink>
+          </nav>
 
-        <span class="topbar__hint">基于课程资料作答 · 附引用来源</span>
+          <span class="topbar__hint">基于课程资料作答 · 附引用来源</span>
+
+          <div class="userbox">
+            <span class="userbox__avatar" aria-hidden="true">{{ userInitial }}</span>
+            <span class="userbox__name" :title="auth.user?.username">{{ auth.user?.username ?? '已登录' }}</span>
+            <button type="button" class="userbox__logout" @click="handleLogout">退出登录</button>
+          </div>
+        </template>
+
+        <div v-else class="guestbox">
+          <RouterLink :to="{ name: 'login' }" class="nav__item guestbox__item">登录</RouterLink>
+          <RouterLink :to="{ name: 'register' }" class="btn btn--primary btn--sm">注册</RouterLink>
+        </div>
       </div>
     </header>
 
@@ -143,6 +172,71 @@ const { toasts, dismiss } = useToast()
   white-space: nowrap;
 }
 
+.userbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+
+.userbox__avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--grad-warm);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  flex: none;
+}
+
+.userbox__name {
+  max-width: 116px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.userbox__logout {
+  padding: 4px 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.62);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.userbox__logout:hover {
+  background: #fff;
+  color: var(--danger);
+  border-color: rgba(229, 72, 77, 0.3);
+}
+
+.guestbox {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.guestbox__item {
+  font-weight: 700;
+}
+
 .app__main {
   flex: 1;
   width: 100%;
@@ -222,6 +316,13 @@ const { toasts, dismiss } = useToast()
   }
   .nav__item {
     padding: 5px 12px;
+  }
+  .userbox {
+    padding-left: 8px;
+    gap: 6px;
+  }
+  .userbox__name {
+    max-width: 72px;
   }
 }
 </style>

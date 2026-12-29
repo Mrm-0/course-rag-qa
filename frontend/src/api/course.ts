@@ -1,8 +1,9 @@
 import { del, get, post, put } from './http'
-import type { Course, CourseCreate, CourseUpdate } from '@/types'
+import type { Course, CourseCreate, CourseUpdate, PaginationParams } from '@/types'
 
-export function listCourses(): Promise<Course[]> {
-  return get<Course[]>('/courses')
+/** 课程列表（按 id 倒序；支持 limit / offset 分页，默认 50 条） */
+export function listCourses(params: PaginationParams = {}): Promise<Course[]> {
+  return get<Course[]>('/courses', { params })
 }
 
 export function getCourse(id: number): Promise<Course> {

@@ -1,7 +1,6 @@
 import asyncio
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, AsyncIterator
 
 from fastapi import HTTPException, status
@@ -19,6 +18,7 @@ from app.services.rag.chain import stream_answer
 from app.services.rag.prompt import format_sources
 from app.services.rag.retriever import retrieve
 from app.utils.text import truncate_text
+from app.utils.time import utcnow
 
 logger = get_logger(__name__)
 
@@ -46,7 +46,7 @@ async def _save_assistant_message(conversation_id: int, content: str, sources: l
         session.add(message)
         conversation = await session.get(Conversation, conversation_id)
         if conversation is not None:
-            conversation.updated_at = datetime.now(timezone.utc)
+            conversation.updated_at = utcnow()
         await session.commit()
         await session.refresh(message)
         return message.id
@@ -54,16 +54,10 @@ async def _save_assistant_message(conversation_id: int, content: str, sources: l
 
 async def _resolve_conversation(
     db: AsyncSession, current_user: User, payload: ChatRequest
-) -> Conversation:
+) -> Conversation | None:
+    """校验已有会话归属；未传 conversation_id 时返回 None（暂不创建会话）。"""
     if payload.conversation_id is None:
-        conversation = Conversation(
-            course_id=payload.course_id,
-            user_id=current_user.id,
-            title=truncate_text(payload.question, 30),
-        )
-        db.add(conversation)
-        await db.flush()
-        return conversation
+        return None
 
     conversation = await db.get(Conversation, payload.conversation_id)
     if conversation is None or conversation.course_id != payload.course_id:
@@ -89,23 +83,43 @@ async def _load_chat_history(db: AsyncSession, conversation_id: int) -> list[Bas
 
 
 async def prepare_chat(db: AsyncSession, current_user: User, payload: ChatRequest) -> PreparedChat:
-    """校验课程/会话归属、准备历史上下文、保存用户问题并完成知识库检索。"""
+    """校验课程/会话归属、准备历史上下文并完成知识库检索，检索成功后才保存用户问题。"""
     await get_owned_course(payload.course_id, db, current_user)
     conversation = await _resolve_conversation(db, current_user, payload)
-    chat_history = await _load_chat_history(db, conversation.id)
+    chat_history = (
+        await _load_chat_history(db, conversation.id) if conversation is not None else []
+    )
 
-    db.add(Message(conversation_id=conversation.id, role="user", content=payload.question))
-    conversation.updated_at = datetime.now(timezone.utc)
-    await db.commit()
-    conversation_id = conversation.id
-
+    # 先执行检索：失败时返回 502，不产生孤立的会话与用户消息
     try:
         hits = await asyncio.to_thread(retrieve, payload.question, payload.course_id)
     except Exception as exc:
-        logger.exception("知识库检索失败 conversation_id=%s course_id=%s", conversation_id, payload.course_id)
+        logger.exception(
+            "知识库检索失败 course_id=%s conversation_id=%s",
+            payload.course_id,
+            payload.conversation_id,
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=f"知识库检索失败：{exc}"
         ) from exc
+
+    if conversation is None:
+        conversation = Conversation(
+            course_id=payload.course_id,
+            user_id=current_user.id,
+            title=truncate_text(payload.question, 30),
+        )
+        db.add(conversation)
+        await db.flush()
+
+    conversation.updated_at = utcnow()
+    db.add(Message(conversation_id=conversation.id, role="user", content=payload.question))
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    conversation_id = conversation.id
 
     sources = format_sources(hits)
     logger.info(

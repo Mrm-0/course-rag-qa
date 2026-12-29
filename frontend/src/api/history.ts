@@ -1,10 +1,17 @@
 import { del, get } from './http'
-import type { Conversation, ConversationDetail } from '@/types'
+import type { Conversation, ConversationDetail, PaginationParams } from '@/types'
 
-/** 会话列表：按 updated_at、id 倒序；courseId 为空则返回全部 */
-export function listConversations(courseId?: number | null): Promise<Conversation[]> {
+/** 会话列表：按 updated_at、id 倒序；courseId 为空则返回全部；支持 limit / offset 分页 */
+export function listConversations(
+  courseId?: number | null,
+  params: PaginationParams = {},
+): Promise<Conversation[]> {
   return get<Conversation[]>('/conversations', {
-    params: courseId == null ? undefined : { course_id: courseId },
+    params: {
+      ...(courseId == null ? {} : { course_id: courseId }),
+      limit: params.limit,
+      offset: params.offset,
+    },
   })
 }
 

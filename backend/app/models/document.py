@@ -24,6 +24,7 @@ class Document(Base):
     file_path: Mapped[str] = mapped_column(String(500), nullable=False)
     file_type: Mapped[str] = mapped_column(String(20), nullable=False)
     file_size: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    content_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True, nullable=False)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

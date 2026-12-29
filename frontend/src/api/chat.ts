@@ -1,8 +1,10 @@
-import { API_V1, detailToMessage } from './http'
+import { API_V1, ApiError, detailToMessage, notifyUnauthorized } from './http'
+import { getToken } from '@/utils/token'
 import type { ChatRequest, Source, StreamHandlers } from '@/types'
 
 /**
  * SSE 流式问答：POST + fetch ReadableStream 手动解析（原生 EventSource 仅支持 GET）。
+ * fetch 不经过 axios 拦截器，必须手动携带 Authorization 并单独处理 401。
  * 事件顺序：meta → sources → delta... → done / error；以 ':' 开头的注释行（ping）会被忽略。
  * 中止请求请传 AbortSignal，中止时抛出 name 为 'AbortError' 的异常。
  */
@@ -11,21 +13,37 @@ export async function streamChat(
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
+  const token = getToken()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  }
+  if (token) headers.Authorization = `Bearer ${token}`
+
   const resp = await fetch(`${API_V1}/chat/stream`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers,
     body: JSON.stringify(payload),
     signal,
   })
 
-  // 建立流之前的同步错误（404 / 422 / 502）返回的是普通 JSON
+  if (resp.status === 401) {
+    notifyUnauthorized()
+    throw new ApiError('登录已过期，请重新登录', 401)
+  }
+
+  // 建立流之前的同步错误（403 / 404 / 422 / 502）返回的是普通 JSON
   if (!resp.ok || !resp.body) {
     const data: unknown = await resp.json().catch(() => null)
     const detail =
       data && typeof data === 'object' && 'detail' in data
         ? (data as { detail: unknown }).detail
         : undefined
-    throw new Error(detailToMessage(detail, `请求失败（${resp.status}）`))
+    throw new ApiError(
+      detailToMessage(detail, `请求失败（${resp.status}）`),
+      resp.status,
+      detail,
+    )
   }
 
   const reader = resp.body.getReader()

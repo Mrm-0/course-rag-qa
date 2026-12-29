@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"
     # 多轮对话带入的历史消息条数上限
     HISTORY_WINDOW: int = 10
+    # 文档解析/向量化并发上限（避免多个长请求同时打满 Embedding 接口）
+    INGEST_MAX_CONCURRENCY: int = 2
 
     # 跨域来源（前端开发地址）
     CORS_ORIGINS: list[str] = [
@@ -85,3 +87,21 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+_INSECURE_SECRET_KEYS = {"dev-insecure-secret-change-me", "please-change-me", "change-me", "secret"}
+MIN_SECRET_KEY_LENGTH = 32
+
+
+def validate_security_settings() -> None:
+    """启动时强制校验安全配置，避免使用弱密钥或默认占位密钥运行。"""
+    secret_key = (settings.SECRET_KEY or "").strip()
+    if not secret_key or secret_key in _INSECURE_SECRET_KEYS:
+        raise RuntimeError(
+            "SECRET_KEY 不能使用默认占位值，请在 backend/.env 中配置随机密钥："
+            "python -c \"import secrets; print(secrets.token_hex(32))\""
+        )
+    if len(secret_key) < MIN_SECRET_KEY_LENGTH:
+        raise RuntimeError(
+            f"SECRET_KEY 长度不足 {MIN_SECRET_KEY_LENGTH} 个字符，请重新生成随机密钥："
+            "python -c \"import secrets; print(secrets.token_hex(32))\""
+        )

@@ -1,0 +1,30 @@
+# Git / IDE
+.git
+**/.git
+.vscode
+.idea
+**/.DS_Store
+
+# Python
+**/__pycache__
+**/*.py[cod]
+backend/.venv
+backend/venv
+backend/.pytest_cache
+backend/.mypy_cache
+backend/.ruff_cache
+backend/.env
+backend/data
+backend/logs
+backend/tests
+
+# Node / 前端产物
+frontend/node_modules
+frontend/dist
+frontend/dist-ssr
+frontend/.vite
+
+# 部署环境文件与文档
+docker/.env
+docs
+README.md

@@ -8,6 +8,7 @@ import { useCourseStore } from '@/stores/course'
 import { useConversationStore } from '@/stores/conversation'
 import { useDocumentStore } from '@/stores/document'
 import { formatRelativeTime } from '@/utils/format'
+import type { ChatMessage } from '@/types'
 import AppModal from '@/components/AppModal.vue'
 import CourseSelector from '@/components/CourseSelector.vue'
 import DocumentList from '@/components/DocumentList.vue'
@@ -53,6 +54,10 @@ const uploadOpen = ref(false)
 const uploadedCount = computed(() =>
   course.value ? docStore.docsOfCourse(course.value.id).length : 0,
 )
+const uploadedCountLabel = computed(() => {
+  if (!course.value || !uploadedCount.value) return ''
+  return `${uploadedCount.value}${docStore.hasMore(course.value.id) ? '+' : ''}`
+})
 
 function scrollToBottom(smooth = false): void {
   void nextTick(() => {
@@ -76,6 +81,42 @@ async function loadConversations(): Promise<void> {
   } catch (err) {
     console.warn('加载会话列表失败', err)
   }
+}
+
+async function loadMoreConversations(): Promise<void> {
+  try {
+    await convStore.loadMore()
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  }
+}
+
+/** 重试建立 SSE 流之前失败的提问：移除失败的本地消息对后重新发送 */
+function handleRetry(index: number): void {
+  if (streaming.value) return
+  const current = messages.value[index] as ChatMessage | undefined
+  const prev = messages.value[index - 1] as ChatMessage | undefined
+  const id = courseId.value
+  if (!current?.retryable || !prev || prev.role !== 'user' || id == null) return
+  const question = prev.content
+  messages.value.splice(index - 1, 2)
+  scrollToBottom()
+  void send(question, id)
+}
+
+/** 编辑重试：移除失败的本地消息对，把原问题恢复到输入框聚焦编辑 */
+function handleEdit(index: number): void {
+  if (streaming.value) return
+  const current = messages.value[index] as ChatMessage | undefined
+  const prev = messages.value[index - 1] as ChatMessage | undefined
+  const id = courseId.value
+  if (!current?.retryable || !prev || prev.role !== 'user' || id == null) return
+  messages.value.splice(index - 1, 2)
+  draft.value = prev.content
+  void nextTick(() => {
+    resizeTextarea()
+    textareaRef.value?.focus()
+  })
 }
 
 function loadCourseDocs(id: number): void {
@@ -226,30 +267,43 @@ watch(loadingDetail, (v) => {
         >
           <span class="side-upload__icon" aria-hidden="true">↑</span>
           上传课程资料
-          <span v-if="uploadedCount" class="tag tag--mint">{{ uploadedCount }}</span>
+          <span v-if="uploadedCount" class="tag tag--mint">{{ uploadedCountLabel }}</span>
         </button>
 
         <div class="side-block">
           <div class="side-head">
             <h2>最近会话</h2>
-            <span v-if="course" class="tag">{{ convStore.list.length }}</span>
+            <span v-if="course" class="tag">
+              {{ convStore.list.length }}{{ convStore.hasMore ? '+' : '' }}
+            </span>
           </div>
           <div v-if="convStore.loading && course && !convStore.list.length" class="side-state">
             <span class="spinner"></span>
           </div>
-          <ul v-else-if="course && convStore.list.length" class="conv-list">
-            <li v-for="c in convStore.list" :key="c.id">
-              <button
-                type="button"
-                class="conv-item"
-                :class="{ 'is-active': c.id === conversationId }"
-                @click="handleOpenConv(c.id)"
-              >
-                <span class="conv-item__title">{{ c.title || '未命名会话' }}</span>
-                <small>{{ formatRelativeTime(c.updated_at) }}</small>
-              </button>
-            </li>
-          </ul>
+          <template v-else-if="course && convStore.list.length">
+            <ul class="conv-list">
+              <li v-for="c in convStore.list" :key="c.id">
+                <button
+                  type="button"
+                  class="conv-item"
+                  :class="{ 'is-active': c.id === conversationId }"
+                  @click="handleOpenConv(c.id)"
+                >
+                  <span class="conv-item__title">{{ c.title || '未命名会话' }}</span>
+                  <small>{{ formatRelativeTime(c.updated_at) }}</small>
+                </button>
+              </li>
+            </ul>
+            <button
+              v-if="convStore.hasMore"
+              type="button"
+              class="conv-more"
+              :disabled="convStore.loadingMore"
+              @click="loadMoreConversations"
+            >
+              {{ convStore.loadingMore ? '加载中…' : '加载更多会话' }}
+            </button>
+          </template>
           <p v-else class="side-empty">
             {{ course ? '这个课程还没有会话，问第一个问题吧' : '请先选择课程' }}
           </p>
@@ -304,6 +358,9 @@ watch(loadingDetail, (v) => {
                 v-for="(m, i) in messages"
                 :key="m.id ?? `local-${i}`"
                 :message="m"
+                :busy="streaming"
+                @retry="handleRetry(i)"
+                @edit="handleEdit(i)"
               />
             </template>
 
@@ -508,6 +565,34 @@ watch(loadingDetail, (v) => {
 .conv-item small {
   font-size: 11px;
   color: var(--ink-3);
+}
+
+.conv-more {
+  flex: none;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 122, 92, 0.35);
+  background: rgba(255, 255, 255, 0.45);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.conv-more:hover:not(:disabled) {
+  background: #fff;
+  color: var(--ink);
+  border-color: rgba(255, 122, 92, 0.5);
+}
+
+.conv-more:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .side-empty {

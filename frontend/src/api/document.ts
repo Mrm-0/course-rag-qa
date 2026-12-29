@@ -1,9 +1,10 @@
 import type { AxiosProgressEvent } from 'axios'
 import { del, get, http, post, toApiError } from './http'
-import type { DocumentOut } from '@/types'
+import type { DocumentOut, PaginationParams } from '@/types'
 
-export const ALLOWED_EXTENSIONS = ['pdf', 'docx', 'md', 'markdown', 'txt'] as const
+export const ALLOWED_EXTENSIONS = ['pdf', 'docx', 'pptx', 'md', 'markdown', 'txt'] as const
 export const MAX_FILE_SIZE = 50 * 1024 * 1024
+export const DOCUMENT_PAGE_SIZE = 50
 
 export function getFileExtension(filename: string): string {
   const idx = filename.lastIndexOf('.')
@@ -13,6 +14,7 @@ export function getFileExtension(filename: string): string {
 /**
  * 上传文档并同步完成解析 / 切分 / 向量化入库（接口返回时已是最终状态）。
  * 超时放宽至 120s，可传 onProgress 获取上传进度（0-100）。
+ * 同课程重复内容（409）、格式不支持（400）、超过 50MB（413）等直接抛出后端 detail。
  */
 export function uploadDocument(
   courseId: number,
@@ -36,9 +38,37 @@ export function uploadDocument(
     })
 }
 
-/** 获取某课程的文档列表（按 id 倒序，最新上传在前） */
-export function listDocuments(courseId: number): Promise<DocumentOut[]> {
-  return get<DocumentOut[]>('/documents', { params: { course_id: courseId } })
+/** 获取某课程的文档列表（按 id 倒序，最新上传在前；支持 limit / offset 分页） */
+export function listDocuments(
+  courseId: number,
+  params: PaginationParams = {},
+): Promise<DocumentOut[]> {
+  return get<DocumentOut[]>('/documents', {
+    params: {
+      course_id: courseId,
+      limit: params.limit,
+      offset: params.offset,
+    },
+  })
+}
+
+/** 获取文档详情（校验归属） */
+export function getDocument(id: number): Promise<DocumentOut> {
+  return get<DocumentOut>(`/documents/${id}`)
+}
+
+/**
+ * 获取受鉴权保护的原文二进制内容。
+ * 不能直接用 <a href> / <iframe src> 打开 file_url（浏览器不会附带 Authorization），
+ * 需通过带令牌的 axios 以 blob 方式获取，再通过 URL.createObjectURL 预览或下载。
+ */
+export function getDocumentFile(id: number): Promise<Blob> {
+  return http
+    .get<Blob>(`/documents/${id}/file`, {
+      responseType: 'blob',
+      timeout: 60_000,
+    })
+    .then((res) => res.data)
 }
 
 /** 删除文档：后端同步清理该文档的向量切片与原始文件 */

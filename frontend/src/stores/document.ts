@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  DOCUMENT_PAGE_SIZE,
   deleteDocument,
   listDocuments,
   reindexDocument,
@@ -10,16 +11,20 @@ import { getErrorMessage } from '@/api/http'
 import type { DocumentOut } from '@/types'
 
 /**
- * 按课程缓存文档列表，并统一处理上传 / 删除 / 重建索引后的列表同步，
+ * 按课程缓存文档列表，并统一处理上传 / 删除 / 重建索引 / 分页后的列表同步，
  * 供知识库管理页、问答页上传弹窗与侧栏数量共用。
  */
 export const useDocumentStore = defineStore('document', () => {
   const docsByCourse = ref<Record<number, DocumentOut[]>>({})
   const loadingByCourse = ref<Record<number, boolean>>({})
+  const loadingMoreByCourse = ref<Record<number, boolean>>({})
+  const hasMoreByCourse = ref<Record<number, boolean>>({})
   const errorByCourse = ref<Record<number, string | null>>({})
 
   /** 每个课程最近一次请求的序号，避免切换课程时旧响应覆盖新数据 */
   const fetchSeq: Record<number, number> = {}
+  /** 每个课程已从服务端加载到的偏移量（用于 offset 分页） */
+  const nextOffset: Record<number, number> = {}
 
   function docsOfCourse(courseId: number): DocumentOut[] {
     return docsByCourse.value[courseId] ?? []
@@ -27,6 +32,14 @@ export const useDocumentStore = defineStore('document', () => {
 
   function isLoading(courseId: number): boolean {
     return !!loadingByCourse.value[courseId]
+  }
+
+  function isLoadingMore(courseId: number): boolean {
+    return !!loadingMoreByCourse.value[courseId]
+  }
+
+  function hasMore(courseId: number): boolean {
+    return !!hasMoreByCourse.value[courseId]
   }
 
   function errorOfCourse(courseId: number): string | null {
@@ -45,16 +58,55 @@ export const useDocumentStore = defineStore('document', () => {
     const seq = (fetchSeq[courseId] ?? 0) + 1
     fetchSeq[courseId] = seq
     loadingByCourse.value[courseId] = true
+    loadingMoreByCourse.value[courseId] = false
     errorByCourse.value[courseId] = null
     try {
-      const list = await listDocuments(courseId)
-      if (fetchSeq[courseId] === seq) docsByCourse.value[courseId] = list
+      const list = await listDocuments(courseId, {
+        limit: DOCUMENT_PAGE_SIZE,
+        offset: 0,
+      })
+      if (fetchSeq[courseId] === seq) {
+        docsByCourse.value[courseId] = list
+        nextOffset[courseId] = list.length
+        hasMoreByCourse.value[courseId] = list.length === DOCUMENT_PAGE_SIZE
+      }
       return list
     } catch (err) {
       if (fetchSeq[courseId] === seq) errorByCourse.value[courseId] = getErrorMessage(err)
       throw err
     } finally {
       if (fetchSeq[courseId] === seq) loadingByCourse.value[courseId] = false
+    }
+  }
+
+  /** 加载当前课程更多文档（按 id 倒序追加并去重） */
+  async function loadMoreDocs(courseId: number): Promise<DocumentOut[]> {
+    if (
+      loadingByCourse.value[courseId] ||
+      loadingMoreByCourse.value[courseId] ||
+      !hasMoreByCourse.value[courseId]
+    ) {
+      return docsOfCourse(courseId)
+    }
+    const seq = fetchSeq[courseId] ?? 0
+    loadingMoreByCourse.value[courseId] = true
+    try {
+      const offset = nextOffset[courseId] ?? docsOfCourse(courseId).length
+      const list = await listDocuments(courseId, {
+        limit: DOCUMENT_PAGE_SIZE,
+        offset,
+      })
+      if ((fetchSeq[courseId] ?? 0) !== seq) return docsOfCourse(courseId)
+      const existing = new Set(docsOfCourse(courseId).map((d) => d.id))
+      docsByCourse.value[courseId] = [
+        ...docsOfCourse(courseId),
+        ...list.filter((d) => !existing.has(d.id)),
+      ]
+      nextOffset[courseId] = offset + list.length
+      hasMoreByCourse.value[courseId] = list.length === DOCUMENT_PAGE_SIZE
+      return list
+    } finally {
+      if ((fetchSeq[courseId] ?? 0) === seq) loadingMoreByCourse.value[courseId] = false
     }
   }
 
@@ -91,18 +143,40 @@ export const useDocumentStore = defineStore('document', () => {
     fetchSeq[courseId] = (fetchSeq[courseId] ?? 0) + 1
     delete docsByCourse.value[courseId]
     delete loadingByCourse.value[courseId]
+    delete loadingMoreByCourse.value[courseId]
+    delete hasMoreByCourse.value[courseId]
     delete errorByCourse.value[courseId]
+    delete nextOffset[courseId]
+  }
+
+  /** 退出登录 / 切换账号时清空全部课程的文档缓存 */
+  function reset(): void {
+    for (const key of Object.keys(fetchSeq)) {
+      fetchSeq[Number(key)] = (fetchSeq[Number(key)] ?? 0) + 1
+    }
+    for (const key of Object.keys(nextOffset)) {
+      delete nextOffset[Number(key)]
+    }
+    docsByCourse.value = {}
+    loadingByCourse.value = {}
+    loadingMoreByCourse.value = {}
+    hasMoreByCourse.value = {}
+    errorByCourse.value = {}
   }
 
   return {
     docsByCourse,
     docsOfCourse,
     isLoading,
+    isLoadingMore,
+    hasMore,
     errorOfCourse,
     fetchDocs,
+    loadMoreDocs,
     upload,
     reindex,
     remove,
     clearCourse,
+    reset,
   }
 })

@@ -5,7 +5,8 @@ import { formatDateTime } from '@/utils/format'
 import { renderAssistantMarkdown } from '@/utils/markdown'
 import SourceList from './SourceList.vue'
 
-const props = defineProps<{ message: ChatMessage }>()
+const props = defineProps<{ message: ChatMessage; busy?: boolean }>()
+const emit = defineEmits<{ retry: []; edit: [] }>()
 
 const rootRef = ref<HTMLElement | null>(null)
 const activeCite = ref<number | null>(null)
@@ -17,6 +18,17 @@ const html = computed(() =>
     : '',
 )
 const isPending = computed(() => !!props.message.pending && !props.message.content)
+
+const retryHint = computed(() => {
+  const status = props.message.errorStatus
+  if (status === 502) return '知识库检索失败，本次提问未写入会话记录，可直接重试或编辑后重新发送。'
+  if (status === 403 || status === 404) {
+    return '请确认课程或会话是否存在且属于当前账号，可编辑问题后重新发送。'
+  }
+  if (status === 422) return '问题内容未通过校验，请编辑后重新发送。'
+  if (status === 0) return '网络异常或请求超时，请确认后端服务可用后重试。'
+  return '本次提问未写入会话记录，可直接重试，或编辑问题后重新发送。'
+})
 
 function onBodyClick(e: MouseEvent): void {
   const target = (e.target as HTMLElement).closest('sup.cite') as HTMLElement | null
@@ -58,6 +70,27 @@ function onBodyClick(e: MouseEvent): void {
           <p v-if="message.error" class="msg__note" :class="{ 'msg__note--error': !message.stopped }">
             {{ message.error }}
           </p>
+          <template v-if="message.retryable">
+            <p class="msg__hint">{{ retryHint }}</p>
+            <div class="msg__actions">
+              <button
+                type="button"
+                class="msg__retry"
+                :disabled="busy"
+                @click="emit('retry')"
+              >
+                {{ busy ? '重试中…' : '重试' }}
+              </button>
+              <button
+                type="button"
+                class="msg__retry msg__retry--ghost"
+                :disabled="busy"
+                @click="emit('edit')"
+              >
+                编辑问题
+              </button>
+            </div>
+          </template>
         </template>
       </div>
 
@@ -196,6 +229,57 @@ function onBodyClick(e: MouseEvent): void {
 
 .msg__note--error {
   color: var(--danger);
+}
+
+.msg__hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+
+.msg__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.msg__retry {
+  padding: 4px 12px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 122, 92, 0.45);
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--coral-deep);
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.msg__retry:hover:not(:disabled) {
+  background: var(--coral);
+  border-color: transparent;
+  color: #fff;
+}
+
+.msg__retry--ghost {
+  border-color: var(--glass-border);
+  color: var(--ink-2);
+}
+
+.msg__retry--ghost:hover:not(:disabled) {
+  background: #fff;
+  border-color: rgba(255, 122, 92, 0.4);
+  color: var(--ink);
+}
+
+.msg__retry:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .msg__sources {

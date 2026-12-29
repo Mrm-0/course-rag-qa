@@ -28,6 +28,7 @@ from app.db.session import AsyncSessionLocal, engine
 from app.models import Course, Document, User
 from app.services.document_service import ingest_document
 from app.utils.files import (
+    compute_content_hash,
     get_file_extension,
     is_supported_file,
     remove_file_quietly,
@@ -117,6 +118,7 @@ async def _import_file(session: AsyncSession, course: Course, source_path: Path,
     stored_name, file_path = await asyncio.to_thread(
         save_upload_file, settings.UPLOAD_DIR, ext, content
     )
+    content_hash = compute_content_hash(content)
 
     if existing is not None:
         await asyncio.to_thread(remove_file_quietly, existing.file_path)
@@ -124,6 +126,7 @@ async def _import_file(session: AsyncSession, course: Course, source_path: Path,
         existing.file_path = str(file_path)
         existing.file_type = ext.lstrip(".")
         existing.file_size = len(content)
+        existing.content_hash = content_hash
         existing.status = "processing"
         existing.error_message = None
         document = existing
@@ -136,6 +139,7 @@ async def _import_file(session: AsyncSession, course: Course, source_path: Path,
             file_path=str(file_path),
             file_type=ext.lstrip("."),
             file_size=len(content),
+            content_hash=content_hash,
             status="processing",
         )
         session.add(document)

@@ -54,6 +54,14 @@ function setFilter(id: number | null): void {
   void reload()
 }
 
+async function loadMore(): Promise<void> {
+  try {
+    await convStore.loadMore()
+  } catch (err) {
+    error(getErrorMessage(err))
+  }
+}
+
 /* ---------- 查看详情 ---------- */
 const detailId = ref<number | null>(null)
 
@@ -182,6 +190,20 @@ function continueChat(c: Conversation): void {
           </div>
         </li>
       </ul>
+
+      <div
+        v-if="!convStore.loading && convStore.list.length && convStore.hasMore"
+        class="history__more"
+      >
+        <button
+          type="button"
+          class="btn btn--ghost btn--sm"
+          :disabled="convStore.loadingMore"
+          @click="loadMore"
+        >
+          {{ convStore.loadingMore ? '加载中…' : '加载更多会话' }}
+        </button>
+      </div>
     </section>
 
     <!-- 会话详情 -->
@@ -290,6 +312,13 @@ function continueChat(c: Conversation): void {
 
 .conv-rows {
   list-style: none;
+}
+
+.history__more {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0 12px;
+  border-top: 1px solid var(--line);
 }
 
 .conv-row {

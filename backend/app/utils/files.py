@@ -1,8 +1,18 @@
+import hashlib
 import uuid
 from pathlib import Path
 
-SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".md", ".markdown", ".txt"}
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".md", ".markdown", ".txt"}
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024
+
+_MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".md": "text/markdown; charset=utf-8",
+    ".markdown": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+}
 
 
 class FileValidationError(ValueError):
@@ -20,6 +30,16 @@ def sanitize_filename(filename: str | None) -> str:
 
 def get_file_extension(filename: str) -> str:
     return Path(filename).suffix.lower()
+
+
+def get_media_type(filename: str) -> str:
+    """按扩展名返回 MIME 类型，用于浏览器内联预览原文。"""
+    return _MEDIA_TYPES.get(get_file_extension(filename), "application/octet-stream")
+
+
+def compute_content_hash(content: bytes) -> str:
+    """计算文件内容 SHA-256，用于同课程内重复文件检测。"""
+    return hashlib.sha256(content).hexdigest()
 
 
 def supported_extensions_text() -> str:

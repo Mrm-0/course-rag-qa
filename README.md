@@ -45,3 +45,15 @@ python scripts/rebuild_index.py
 python scripts/rebuild_index.py --course-id 1
 python scripts/rebuild_index.py --failed-only
 ```
+
+## Docker 部署
+
+Ubuntu 虚拟机可使用 Docker Compose + Nginx 一键部署（nginx 托管前端并反代 `/api/` 到 FastAPI 后端）：
+
+```bash
+cd docker
+cp .env.example .env
+docker compose up -d --build
+```
+
+部署前需先准备好 `backend/.env`（至少配置有效的 `SECRET_KEY` 与模型 API Key）。数据通过 `backend/data`、`backend/logs` 持久化，详细说明见 [`docker/README.md`](docker/README.md)。

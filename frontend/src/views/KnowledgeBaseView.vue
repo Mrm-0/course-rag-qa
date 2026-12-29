@@ -107,6 +107,14 @@ function goChat(id: number): void {
   courseStore.setCurrentCourse(id)
   void router.push('/chat')
 }
+
+async function loadMoreCourses(): Promise<void> {
+  try {
+    await courseStore.loadMoreCourses()
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  }
+}
 </script>
 
 <template>
@@ -169,6 +177,17 @@ function goChat(id: number): void {
             </button>
           </div>
         </article>
+      </div>
+
+      <div v-if="courseStore.hasMore" class="load-more">
+        <button
+          type="button"
+          class="btn btn--ghost"
+          :disabled="courseStore.loadingMore"
+          @click="loadMoreCourses"
+        >
+          {{ courseStore.loadingMore ? '加载中…' : '加载更多课程' }}
+        </button>
       </div>
 
       <UploadPanel
@@ -271,6 +290,12 @@ function goChat(id: number): void {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+}
+
+.load-more {
+  display: flex;
+  justify-content: center;
+  margin: 16px 0 4px;
 }
 
 .course-card {

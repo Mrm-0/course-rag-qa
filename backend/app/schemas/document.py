@@ -10,7 +10,6 @@ class DocumentOut(BaseModel):
     course_id: int
     filename: str
     stored_name: str
-    file_path: str
     file_type: str
     file_size: int
     status: str
@@ -21,5 +20,5 @@ class DocumentOut(BaseModel):
     @computed_field
     @property
     def file_url(self) -> str:
-        """原文静态访问地址（对应 /uploads 静态挂载）。"""
-        return f"/uploads/{self.stored_name}"
+        """受鉴权保护的原文访问地址（需携带 Bearer 令牌请求）。"""
+        return f"/api/v1/documents/{self.id}/file"

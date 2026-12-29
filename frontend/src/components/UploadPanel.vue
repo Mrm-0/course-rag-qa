@@ -26,7 +26,7 @@ const errorMsg = ref('')
 function validate(file: File): string {
   const ext = getFileExtension(file.name)
   if (!file.name || !(ALLOWED_EXTENSIONS as readonly string[]).includes(ext)) {
-    return '仅支持 .pdf / .docx / .md / .markdown / .txt 格式的文件'
+    return '仅支持 .pdf / .docx / .pptx / .md / .markdown / .txt 格式的文件'
   }
   if (file.size === 0) return '文件内容为空'
   if (file.size > MAX_FILE_SIZE) return '文件大小超过 50MB 限制'
@@ -140,7 +140,7 @@ async function handleFile(file: File): Promise<void> {
       <template v-else>
         <span class="upload__icon" aria-hidden="true">＋</span>
         <p class="upload__zone-title">点击选择文件，或拖拽文件到此处</p>
-        <p class="upload__zone-desc">支持 .pdf / .docx / .md / .markdown / .txt，单文件不超过 50MB</p>
+        <p class="upload__zone-desc">支持 .pdf / .docx / .pptx / .md / .markdown / .txt，单文件不超过 50MB</p>
       </template>
     </div>
 
